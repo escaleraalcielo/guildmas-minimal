@@ -1,0 +1,61 @@
+name: Guildmas TODO digest
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 12 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guildmas-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Generate metadata-only digest
+        run: python scan.py > guildmas-digest.json
+
+      - name: Validate digest
+        run: python -m json.tool guildmas-digest.json > /dev/null
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: guildmas-digest-${{ github.run_id }}
+          path: guildmas-digest.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Write job summary
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("guildmas-digest.json").read_text())
+          items = report["items"]
+          lines = ["# Guildmas TODO digest", "", f"Found **{len(items)}** tracked TODO/FIXME/HACK/XXX markers.", ""]
+          if report["truncated"]:
+              lines += ["Report truncated at 100 items.", ""]
+          lines += ["No source excerpts or author information are included.", ""]
+          if items:
+              lines += ["| Kind | Location |", "| --- | --- |"]
+              lines += [f"| {item['kind']} | `{item['path']}:{item['line']}` |" for item in items]
+          with Path(".guildmas-summary.md").open("w") as handle:
+              handle.write("\n".join(lines) + "\n")
+          PY
+          cat .guildmas-summary.md >> "$GITHUB_STEP_SUMMARY"
