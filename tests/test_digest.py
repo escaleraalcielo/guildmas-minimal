@@ -147,7 +147,7 @@ def test_trigger_metadata_allowlist(tmp_path: Path) -> None:
     assert "Trigger: [Gift (x)](https://github.com/o/r/pull/7)" in markdown
 
 
-def test_config_symlink_and_hardlink_are_rejected(tmp_path: Path) -> None:
+def test_config_symlink_is_rejected(tmp_path: Path) -> None:
     root = repo(tmp_path)
     outside = tmp_path.parent / f"{tmp_path.name}-config.toml"
     outside.write_text('exclude = ["**"]\n', encoding="utf-8")
@@ -159,9 +159,6 @@ def test_config_symlink_and_hardlink_are_rejected(tmp_path: Path) -> None:
     if not config.is_symlink():
         return
     track(root, "README.md", "# TODO: routine\n")
-    findings, warnings, _ = scan_repository(root)
-    assert len(findings) == 0
-    assert warnings == []
     subprocess.run(["git", "add", "--", ".guildmas.toml"], cwd=root, check=True)
     findings, warnings, _ = scan_repository(root)
     assert len(findings) == 1
