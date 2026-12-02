@@ -1,0 +1,9 @@
+exclude = [
+  ".github/**",
+  "docs/**",
+  "examples/**",
+  "tests/**",
+  "README.md",
+  "CHANGELOG.md",
+  "SECURITY.md",
+]

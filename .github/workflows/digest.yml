@@ -1,8 +1,10 @@
-name: Guildmas TODO digest
+name: Guildmas TODO Digest
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
   workflow_dispatch:
   schedule:
     - cron: "0 12 * * 1"
@@ -15,47 +17,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scan:
-    if: ${{ !github.event.pull_request.draft }}
+  digest:
+    if: ${{ !github.event.pull_request.draft && (github.event_name != 'pull_request_review' || github.event.review.state == 'approved') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Check out trusted scanner
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: scanner
+          persist-credentials: false
+
+      - name: Check out target repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: repository
           persist-credentials: false
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
-      - name: Generate metadata-only digest
-        run: python scan.py > guildmas-digest.json
+      - name: Run tests
+        if: ${{ github.event_name != 'pull_request' }}
+        working-directory: scanner
+        run: |
+          python -m pip install --disable-pip-version-check pytest==9.0.2
+          python -m pytest
 
-      - name: Validate digest
-        run: python -m json.tool guildmas-digest.json > /dev/null
+      - name: Generate naughty-or-nice digest
+        env:
+          EVENT_JSON: ${{ toJSON(github.event) }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          payload = json.loads(os.environ["EVENT_JSON"])
+          Path(os.environ["RUNNER_TEMP"], "event.json").write_text(
+              json.dumps(payload), encoding="utf-8"
+          )
+          PY
+          python scanner/guildmas_digest.py \
+            --root repository \
+            --output-dir reports \
+            --event-path "$RUNNER_TEMP/event.json"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: guildmas-digest-${{ github.run_id }}
-          path: guildmas-digest.json
-          retention-days: 7
+          path: |
+            reports/guildmas-todo-digest.md
+            reports/guildmas-todo-digest.json
+          retention-days: 14
           if-no-files-found: error
 
-      - name: Write job summary
-        run: |
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          report = json.loads(Path("guildmas-digest.json").read_text())
-          items = report["items"]
-          lines = ["# Guildmas TODO digest", "", f"Found **{len(items)}** tracked TODO/FIXME/HACK/XXX markers.", ""]
-          if report["truncated"]:
-              lines += ["Report truncated at 100 items.", ""]
-          lines += ["No source excerpts or author information are included.", ""]
-          if items:
-              lines += ["| Kind | Location |", "| --- | --- |"]
-              lines += [f"| {item['kind']} | `{item['path']}:{item['line']}` |" for item in items]
-          with Path(".guildmas-summary.md").open("w") as handle:
-              handle.write("\n".join(lines) + "\n")
-          PY
-          cat .guildmas-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish job summary
+        run: cat reports/guildmas-todo-digest.md >> "$GITHUB_STEP_SUMMARY"
